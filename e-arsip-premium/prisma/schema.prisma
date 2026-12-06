@@ -1,1 +1,249 @@
+generator client {
+  provider = "prisma-client-js"
+}
 
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role { ADMIN STAF PIMPINAN }
+enum ArchiveType { SURAT_MASUK SURAT_KELUAR DOKUMEN }
+enum Confidentiality { BIASA TERBATAS RAHASIA SANGAT_RAHASIA }
+enum IncomingStatus { DITERIMA DIDISPOSISIKAN DIPROSES SELESAI }
+enum OutgoingStatus { DRAFT DIAJUKAN DISETUJUI DITOLAK REVISI SELESAI }
+enum ApprovalStatus { MENUNGGU DISETUJUI DITOLAK REVISI }
+enum NotificationType { INFO APPROVAL DISPOSISI SYSTEM }
+enum FileCategory { PDF WORD SPREADSHEET IMAGE OTHER }
+
+model User {
+  id                 String          @id @default(cuid())
+  name               String
+  email              String          @unique
+  passwordHash       String
+  role               Role            @default(STAF)
+  isActive           Boolean         @default(true)
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  deletedAt          DateTime?
+  createdArchives    Archive[]       @relation("ArchiveCreator")
+  incomingLetters    SuratMasuk[]    @relation("IncomingCreator")
+  outgoingLetters    SuratKeluar[]   @relation("OutgoingCreator")
+  assignedDisposisi  Disposisi[]     @relation("DisposisiAssignee")
+  createdDisposisi   Disposisi[]     @relation("DisposisiCreator")
+  approvals          Approval[]      @relation("ApprovalApprover")
+  signatures         Signature[]
+  notifications      Notification[]
+  activityLogs       ActivityLog[]
+  @@index([role, isActive])
+  @@index([deletedAt])
+}
+
+model Category {
+  id          String     @id @default(cuid())
+  name        String
+  code        String     @unique
+  description String?
+  parentId    String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  deletedAt   DateTime?
+  parent      Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Category[] @relation("CategoryTree")
+  archives    Archive[]
+  @@index([parentId])
+  @@index([deletedAt])
+  @@index([name])
+}
+
+model Archive {
+  id              String          @id @default(cuid())
+  title           String
+  description     String?
+  type            ArchiveType
+  confidentiality Confidentiality @default(BIASA)
+  tags            String[]        @default([])
+  categoryId      String?
+  createdById     String
+  archivedAt      DateTime        @default(now())
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  deletedAt       DateTime?
+  category        Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  createdBy       User            @relation("ArchiveCreator", fields: [createdById], references: [id])
+  files           ArchiveFile[]
+  incomingLetter  SuratMasuk?
+  outgoingLetter  SuratKeluar?
+  @@index([title])
+  @@index([type, archivedAt])
+  @@index([categoryId, confidentiality])
+  @@index([deletedAt])
+  @@index([createdAt])
+}
+
+model ArchiveFile {
+  id           String       @id @default(cuid())
+  archiveId    String
+  originalName String
+  storagePath  String
+  mimeType     String
+  sizeBytes    BigInt
+  version      Int          @default(1)
+  checksum     String?
+  category     FileCategory @default(OTHER)
+  uploadedAt   DateTime     @default(now())
+  deletedAt    DateTime?
+  archive      Archive      @relation(fields: [archiveId], references: [id], onDelete: Cascade)
+  @@unique([archiveId, version])
+  @@index([archiveId, uploadedAt])
+  @@index([deletedAt])
+}
+
+model SuratMasuk {
+  id              String          @id @default(cuid())
+  agendaNumber    String          @unique
+  letterNumber    String?
+  sender          String
+  subject         String
+  summary         String?
+  receivedAt      DateTime        @default(now())
+  letterDate      DateTime?
+  status          IncomingStatus  @default(DITERIMA)
+  confidentiality Confidentiality @default(BIASA)
+  archiveId       String?         @unique
+  createdById     String
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  deletedAt       DateTime?
+  archive         Archive?        @relation(fields: [archiveId], references: [id], onDelete: SetNull)
+  createdBy       User            @relation("IncomingCreator", fields: [createdById], references: [id])
+  disposisi       Disposisi[]
+  @@index([subject])
+  @@index([letterNumber])
+  @@index([receivedAt, status])
+  @@index([confidentiality])
+  @@index([deletedAt])
+}
+
+model SuratKeluar {
+  id              String          @id @default(cuid())
+  letterNumber    String?         @unique
+  recipient       String
+  subject         String
+  body            String          @db.Text
+  status          OutgoingStatus  @default(DRAFT)
+  confidentiality Confidentiality @default(BIASA)
+  archiveId       String?         @unique
+  templateId      String?
+  createdById     String
+  submittedAt     DateTime?
+  approvedAt      DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  deletedAt       DateTime?
+  archive         Archive?        @relation(fields: [archiveId], references: [id], onDelete: SetNull)
+  template        Template?       @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy       User            @relation("OutgoingCreator", fields: [createdById], references: [id])
+  approvals       Approval[]
+  signatures      Signature[]
+  @@index([subject])
+  @@index([status, createdAt])
+  @@index([createdById, status])
+  @@index([confidentiality])
+  @@index([deletedAt])
+}
+
+model Disposisi {
+  id             String      @id @default(cuid())
+  suratMasukId   String
+  assignedById   String
+  assignedToId   String
+  instruction    String      @db.Text
+  deadline       DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime    @default(now())
+  deletedAt      DateTime?
+  suratMasuk     SuratMasuk  @relation(fields: [suratMasukId], references: [id], onDelete: Cascade)
+  assignedBy     User        @relation("DisposisiCreator", fields: [assignedById], references: [id])
+  assignedTo     User        @relation("DisposisiAssignee", fields: [assignedToId], references: [id])
+  @@index([assignedToId, completedAt])
+  @@index([suratMasukId, createdAt])
+  @@index([deletedAt])
+}
+
+model Approval {
+  id             String         @id @default(cuid())
+  suratKeluarId  String
+  approverId     String
+  status         ApprovalStatus @default(MENUNGGU)
+  note           String?        @db.Text
+  decidedAt      DateTime?
+  createdAt      DateTime       @default(now())
+  suratKeluar    SuratKeluar    @relation(fields: [suratKeluarId], references: [id], onDelete: Cascade)
+  approver       User           @relation("ApprovalApprover", fields: [approverId], references: [id])
+  @@index([suratKeluarId, status])
+  @@index([approverId, status])
+}
+
+model Template {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  content     String        @db.Text
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+  letters     SuratKeluar[]
+  @@index([name])
+  @@index([isActive, deletedAt])
+}
+
+model Signature {
+  id             String       @id @default(cuid())
+  suratKeluarId  String
+  userId         String
+  imagePath      String
+  signedAt       DateTime     @default(now())
+  verificationId String       @unique @default(cuid())
+  suratKeluar    SuratKeluar  @relation(fields: [suratKeluarId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id])
+  @@index([suratKeluarId, signedAt])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType @default(INFO)
+  title     String
+  message   String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, readAt, createdAt])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+}
+
+model Setting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+  @@index([key])
+}
